@@ -2,7 +2,9 @@
  * MCP (Model Context Protocol) HTTP route handler.
  *
  * Mounts the Streamable HTTP transport at `/mcp`. Every request must carry an ETAPI token
- * in the `Authorization` header — there is no unauthenticated path, on any address.
+ * in the `Authorization` header — there is no unauthenticated path, on any address. An upload
+ * to `/mcp/upload/:ticket` carries a single-use ticket instead, which an authenticated tool
+ * call issued (see `services/mcp/upload_tickets.ts`).
  *
  * See {@link resolveMcpAccess} for why that replaces the previous loopback + DNS-rebinding
  * arrangement outright rather than layering on top of it.
@@ -20,6 +22,7 @@ export function register(app: express.Application) {
     app.post("/mcp", mcpRateLimiter, mcpGuard, handleMcpRequest);
     app.get("/mcp", mcpRateLimiter, mcpGuard, handleMcpRequest);
     app.delete("/mcp", mcpRateLimiter, mcpGuard, handleMcpRequest);
+    app.post("/mcp/upload/:ticket", createUploadRateLimiter(), handleUpload);
 
     getLog().info("MCP server registered at /mcp (ETAPI token required)");
 }
@@ -130,7 +133,9 @@ async function handleMcpRequest(req: express.Request, res: express.Response) {
             import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
             import("../services/mcp/mcp_server.js")
         ]);
-        const server = await createMcpServer();
+        const server = await createMcpServer({
+            fileToolsBaseUrl: `${req.protocol}://${req.get("host")}`
+        });
         const transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: undefined, // stateless
             // Off because the guard above has already required a bearer token, which the
@@ -152,6 +157,48 @@ async function handleMcpRequest(req: express.Request, res: express.Response) {
         if (!res.headersSent) {
             res.status(500).json({ error: "Internal MCP error" });
         }
+    }
+}
+
+/** Caps the attempts at a ticket that is not valid; uploads that succeed cost nothing. */
+function createUploadRateLimiter() {
+    return rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true });
+}
+
+/**
+ * Receives the bytes of a file that `request_file_upload` announced. The body is read as bytes by
+ * the `express.raw()` parser in app.ts, which handles `application/octet-stream`.
+ */
+async function handleUpload(req: express.Request<{ ticket: string }>, res: express.Response) {
+    try {
+        if (optionService.getOptionOrNull("mcpEnabled") !== "true") {
+            res.status(403).json({ error: "MCP server is disabled. Enable it in Options > AI / LLM." });
+            return;
+        }
+        if (!Buffer.isBuffer(req.body)) {
+            res.status(415).json({ error: "Send the file as the request body, with 'Content-Type: application/octet-stream'." });
+            return;
+        }
+
+        const [{ redeemUploadTicket }, { MAX_FILE_BYTES, storeFile }] = await Promise.all([
+            import("../services/mcp/upload_tickets.js"),
+            import("../services/mcp/file_storage.js")
+        ]);
+        if (req.body.length > MAX_FILE_BYTES) {
+            res.status(413).json({ error: `The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB` });
+            return;
+        }
+        const ticket = redeemUploadTicket(req.params.ticket);
+        if (!ticket) {
+            res.status(401).json({ error: "The upload address is unknown, already used or expired. Request a new one." });
+            return;
+        }
+
+        const result = await storeFile(ticket.noteId, { fileName: ticket.fileName, bytes: req.body });
+        res.status("error" in result ? 400 : 201).json(result);
+    } catch (err) {
+        getLog().error(`MCP upload error: ${err}`);
+        res.status(500).json({ error: "The file could not be stored" });
     }
 }
 

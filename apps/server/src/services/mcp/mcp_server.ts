@@ -15,6 +15,7 @@ import { allToolRegistries, resolveToolRegistries } from "@triliumnext/core/src/
 import type { ToolDefinition } from "@triliumnext/core/src/services/llm/tools/tool_registry.js";
 
 import sql from "../sql.js";
+import { registerFileTools } from "./file_tools.js";
 
 /**
  * Register a tool definition on the MCP server.
@@ -50,8 +51,13 @@ function registerTool(server: McpServer, name: string, def: ToolDefinition, tool
 /**
  * Build Trilium's MCP server. An in-chat agent's server sets `toolHints: false`: the chat's
  * approvals decide its calls, and Codex runs a tool marked read-only without asking.
+ *
+ * `fileToolsBaseUrl` adds the file tools (`file_tools.ts`) for an external assistant, which uploads
+ * to that origin.
  */
-export async function createMcpServer({ toolHints = true }: { toolHints?: boolean } = {}): Promise<McpServer> {
+export async function createMcpServer(
+    { toolHints = true, fileToolsBaseUrl }: { toolHints?: boolean; fileToolsBaseUrl?: string } = {}
+): Promise<McpServer> {
     // Host-registered registries (the User Guide tools) load lazily; the array
     // is complete only after this resolves.
     await resolveToolRegistries();
@@ -65,6 +71,9 @@ export async function createMcpServer({ toolHints = true }: { toolHints?: boolea
         for (const [name, def] of registry) {
             registerTool(server, name, def, toolHints);
         }
+    }
+    if (fileToolsBaseUrl) {
+        registerFileTools(server, fileToolsBaseUrl);
     }
 
     return server;

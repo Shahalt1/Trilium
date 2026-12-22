@@ -9,7 +9,16 @@ Once the MCP is active, simply add the MCP server to your AI assistant. The URL 
 
 Only the HTTP transport is supported, the `stdio` method is not supported. If that is a blocker, consider using a third-party alternative listed below.
 
-The tools exposed to the MCP are the same tools that are supported by the internal chat (see the _Note access_ section). Notes with the `#excludeFromLlm` label are hidden from both, see <a class="reference-link" href="Privacy.md">Privacy</a>.
+The tools exposed to the MCP are the same tools that are supported by the internal chat (see the _Note access_ section), plus the two that add files, described below. Notes with the `#excludeFromLlm` label are hidden from both, see <a class="reference-link" href="Privacy.md">Privacy</a>.
+
+### Adding images, PDFs and other files
+
+An external assistant can add files to your notes, for example the PDF of a paper and its figures:
+
+*   From a public web address, which Trilium downloads itself. Addresses on your own network are refused.
+*   From the computer the assistant runs on, if the assistant can run commands, as Claude Code can. Trilium gives it an upload address that works once, for one note, within 10 minutes.
+
+An image becomes an attachment of the note, and any other file becomes a child note. The assistant can then show the file in the text of the note. A file can be up to 100 MB. The AI chat inside Trilium does not have these tools.
 
 ### Approving tool calls
 
